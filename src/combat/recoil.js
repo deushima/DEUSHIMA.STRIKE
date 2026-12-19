@@ -38,7 +38,10 @@ export class RecoilState {
     }
     this.inaccuracy=current.inaccuracy+(p?.inaccuracy.fire?.[0]||0);
     this.last=time;const shot=this.index++;
-    return {index:shot,time,pitch:this.pitch,yaw:this.yaw};
+    // Recorded paths are bullet offsets. A synthesized kick is a reaction
+    // AFTER the bullet leaves the barrel, especially important for scoped fire.
+    return {index:shot,time,pitch:this.pitch,yaw:this.yaw,
+      borePitch:path?this.pitch:current.pitch,boreYaw:path?this.yaw:current.yaw};
   }
 }
 export function accuracyRadius(id, actor={}, recoil=null, time=0, scoped=false) {

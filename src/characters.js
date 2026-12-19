@@ -2,6 +2,7 @@
 import * as THREE from '../vendor/three.module.js';
 import { GLTFLoader } from '../vendor/loaders/GLTFLoader.js';
 import { clone as skeletonClone } from '../vendor/utils/SkeletonUtils.js';
+import { lightCharacter } from './characters/lighting.js';
 import { createCommunityAnimator } from './characters/community-rig.js';
 
 export { CHARACTER_IDS } from './characters/identities.js';
@@ -52,6 +53,6 @@ export class CharacterLibrary {
     if(!this.ready)return null;
     const model=skeletonClone(this.sources.get(team).scene);
     model.name=`operative:${team}`;
-    return createCommunityAnimator(model,team);
+    return lightCharacter(createCommunityAnimator(model,team),this.game,team);
   }
 }

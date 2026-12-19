@@ -48,7 +48,7 @@ assert.equal(dm.canControlPlayer(), true);
 dm.dispose();
 
 // Confirmed Deathmatch kills are FFA regardless of CT/T and refill the killer
-// to exactly 100 health + 100 armor. Duplicate death notifications, suicides
+// by 35 health and 20 armor, capped at 100. Duplicate death notifications, suicides
 // and world deaths must never grant the refill.
 const ffaPlayer = {
   isPlayer: true, alive: true, name: 'Player', team: 'CT',
@@ -70,8 +70,8 @@ const sameTeamVictim = {
 ffa.onKill(ffaPlayer, sameTeamVictim, 'm4a1', false);
 assert.equal(ffaPlayer.kills, 1, 'same-team CT kill counts in Deathmatch FFA');
 assert.equal(ffaPlayer.score, 1);
-assert.equal(ffaPlayer.health, 100, 'confirmed kill refills health to 100');
-assert.equal(ffaPlayer.armor, 100, 'confirmed kill refills armor to 100');
+assert.equal(ffaPlayer.health, 58, 'confirmed kill refills health by 35');
+assert.equal(ffaPlayer.armor, 27, 'confirmed kill refills armor by 20');
 
 ffaPlayer.health = 155;
 ffaPlayer.armor = 160;
@@ -96,8 +96,8 @@ const botVictim = {
 };
 ffa.onKill(botKiller, botVictim, 'ak47', false);
 assert.equal(botKiller.kills, 1, 'bot-vs-bot same-team kill counts in Deathmatch FFA');
-assert.equal(botKiller.health, 100, 'bot killer also refills health');
-assert.equal(botKiller.armor, 100, 'bot killer also refills armor');
+assert.equal(botKiller.health, 44, 'bot killer also refills health');
+assert.equal(botKiller.armor, 23, 'bot killer also refills armor');
 
 const tradeKiller = {
   isBot: true, alive: false, name: 'Trade Killer', team: 'CT',

@@ -178,6 +178,7 @@ const BOT_WEAPONS = {
   },
 };
 
+const UP_AXIS = new THREE.Vector3(0,1,0);
 const HIT_MULT = { head: 4.0, chest: 1.0, stomach: 1.25, legs: 0.75 };
 const HIT_PARTS = ['head', 'chest', 'stomach', 'legs'];
 
@@ -692,6 +693,9 @@ export class BotManager {
       bot.health = 100;
       bot.alive = true;
       bot.deathTime = 0;
+      bot.parts?.character?.resetMotion?.();
+      bot.recoilStates?.clear();
+      bot.hitReact = 0;
       bot.corpseTimer = 0;
       bot.armor = 0;
       bot.helmet = false;
@@ -873,7 +877,7 @@ export class BotManager {
    * DaÃƒÆ’Ã‚Â±o / muerte
    * -------------------------------------------------------------------------------------------- */
 
-  damageBot(bot, amount, source, part = 'chest', weaponId = 'unknown') {
+  damageBot(bot, amount, source, part = 'chest', weaponId = 'unknown', point = null, direction = null) {
     if (!bot || !bot.alive) return 0;
     let dmg = Math.max(0, Number(amount) || 0);
     if (dmg <= 0) return 0;
@@ -881,8 +885,8 @@ export class BotManager {
     bot.armor = result.armorRemaining;
     dmg = result.healthDamage;
     bot.health -= dmg;
-    // Flinch corto, proporcional al daño de vida; sin empuje físico ni stun.
-    if (dmg > 0 && bot.health > 0) {
+    const character = bot.parts?.character;
+    if (dmg > 0 && !character && bot.health > 0) {
       bot.hitReact = Math.min(0.24, Math.max(bot.hitReact || 0, 0.075 + dmg / 340));
       const side = source?.pos
         ? (bot.pos.x - source.pos.x) * Math.cos(bot.yaw) - (bot.pos.z - source.pos.z) * Math.sin(bot.yaw)
@@ -890,6 +894,7 @@ export class BotManager {
       bot.hitReactDir = side < 0 ? -1 : 1;
     }
     bot.lastDamageTime = this._time;
+    if (dmg > 0 && bot.combatStop) bot.combatStrafeTimer = 0;
     bot.lastAttacker = source || null;
 
     // ReacciÃƒÆ’Ã‚Â³n al atacante aunque no lo estuviera viendo.
@@ -902,18 +907,13 @@ export class BotManager {
       bot.lastSeenTimer = 0;
     }
 
-    const effects = this.game.effects;
-    if (effects?.blood) {
-      const y = part === 'head' ? 1.66 : part === 'chest' ? 1.28 : part === 'stomach' ? 1.02 : 0.5;
-      this._sBlood.set(bot.pos.x + rand(-0.12, 0.12), bot.pos.y + y, bot.pos.z + rand(-0.12, 0.12));
-      if (source?.pos) {
-        this._sBloodDir
-          .set(bot.pos.x - source.pos.x, 0.25, bot.pos.z - source.pos.z)
-          .normalize();
-      } else {
-        this._sBloodDir.set(0, 1, 0);
-      }
-      effects.blood(this._sBlood, this._sBloodDir);
+    if (dmg > 0 && bot.pos) {
+      const dir = direction || (source?.pos ? this._sBloodDir.subVectors(bot.pos,source.pos).normalize() : null);
+      character?.impact?.(dir, part, dmg, bot.yaw);
+      // Only non-hitscan damage (e.g. splash) lacks a precise surface point.
+      const y = part === 'head' ? 1.66 : /leg/.test(part) ? .51 : part === 'stomach' ? 1.02 : 1.28;
+      const at = point || this._sBlood.copy(bot.pos).addScaledVector(UP_AXIS, y * (bot.height || 1.8)/1.8);
+      this.game.effects?.blood?.(at, dir, part, dmg);
     }
 
     const dist = this._distToPlayer(bot.pos);
@@ -937,6 +937,7 @@ export class BotManager {
     bot.health = 0;
     bot.deathTime = 0;
     bot.corpseTimer = rand(5.5, 8);
+    bot.parts?.character?.startFall?.(this.game.physics, bot.vel);
     bot.state = 'dead';
     bot.target = null;
     bot.targetVisible = false;
@@ -956,7 +957,7 @@ export class BotManager {
     const dist = this._distToPlayer(bot.pos);
     const vol = clamp(1 - dist / 50, 0.12, 1);
     this.game.audio?.play('death', { volume: vol * 0.8, pan: this._panForPos(bot.pos) });
-    this.game.audio?.play('bodyfall', { volume: vol * 0.7, pan: this._panForPos(bot.pos) });
+    bot.fallVolume = vol * .7;
 
     // game.notifyKill es el ÃƒÆ’Ã‚Âºnico lugar que suma deaths/kills y avisa a rounds.
     this.game.notifyKill?.(source || null, bot, weaponId || 'unknown', !!headshot);
@@ -999,13 +1000,15 @@ export class BotManager {
       this._maybeTakeCover(bot);
       this._updateMovement(bot, dt, goal);
       this._updateFacing(bot, dt, goal);
-      this._animate(bot, dt);
       this._checkStuck(bot, dt);
     }
 
     this._separateBodies();
-    // All movement and bone poses are finalized before any damage query.
-    for(const bot of this.bots)if(bot.alive){this._animate(bot,0);if(live&&bot.targetVisible)this._tryFire(bot,bot._fireDistance??Infinity);}
+    // One IK pass, after all collision corrections and before any shot.
+    for (const bot of this.bots) if (bot.alive) this._animate(bot,dt);
+    if (live) for (const bot of this.bots) {
+      if (bot.alive && bot.targetVisible) this._tryFire(bot,bot._fireDistance ?? Infinity);
+    }
   }
 
   /**
@@ -1121,7 +1124,6 @@ export class BotManager {
     bot.yaw = normalizeYaw(approachAngle(bot.yaw, scan, this.profile.turnSpeed * 0.45 * dt));
     bot.pitch = expDamp(bot.pitch, 0, 6, dt);
     this._applyMove(bot, 0, 0, 0, dt);
-    this._animate(bot, dt);
   }
 
   /* ----------------------------------------------------------------------------------------------
@@ -1238,8 +1240,14 @@ export class BotManager {
 
     const eye = this._eyePos(bot, this._sEye);
     const dist = distance2D(bot.pos.x, bot.pos.z, t.pos.x, t.pos.z);
-    const head = Math.random() < this._headChance(bot, dist);
-    const aimY = t.pos.y + (head ? 1.66 : 1.15) + rand(-0.04, 0.04);
+    // Hold the same aim point for a short burst. Re-rolling head vs body
+    // every frame caused jitter and made difficulty frame-rate dependent.
+    if (bot.aimTarget !== t || this._time >= bot.aimUntil) {
+      bot.aimTarget=t;
+      bot.aimUntil=this._time+rand(.28,.52);
+      bot.aimLevel=(chance(this._headChance(bot,dist))?1.66:1.18)+rand(-.04,.04);
+    }
+    const aimY = t.pos.y + bot.aimLevel * (t.height || 1.8) / (t.standHeight || 1.8);
     const lead = (dist / 900) * this.profile.leadScale;
     const tx = t.pos.x + (t.vel?.x || 0) * lead;
     const tz = t.pos.z + (t.vel?.z || 0) * lead;
@@ -1288,19 +1296,20 @@ export class BotManager {
     const accuracy=accuracyRadius(bot.weaponId,bot,state,this._time);
     const recoil=state.fire(this._time,bot);
     const raw=dirFromYawPitch(bot.aimYaw,bot.aimPitch,this._sDir).clone();
+    const rig = bot.parts?.character;
+    rig?.fire?.();
+    const muzzle = rig?.muzzle?.(this._sMuzzle) || this._sMuzzle.copy(eye).addScaledVector(raw,.42);
+    const effects = this.game.effects;
+    effects?.muzzleFlash?.(muzzle,raw,w.flash ?? 1);
+    this._playGun(bot,w);
     for(const dir of shotDirections(bot.weaponId,raw,recoil,accuracy)) {
     const hit = this.game.raycastShot?.(eye, dir, w.range, bot.team, bot) || null;
-    const muzzle = this._sMuzzle.copy(eye).addScaledVector(dir, 0.42);
-    muzzle.y -= 0.05;
-    const effects = this.game.effects;
-    effects?.muzzleFlash?.(muzzle, dir, w.flash ?? 1);
+
 
     let end;
     if (hit) end = hit.point;
     else end = this._sEnd.copy(eye).addScaledVector(dir, w.range);
     effects?.tracer?.(muzzle, end, 0xffd27a);
-
-    this._playGun(bot, w);
 
     if (hit) {
       const damage = rangedDamage(bot.weaponId, hit.t ?? eye.distanceTo(hit.point));
@@ -1309,7 +1318,7 @@ export class BotManager {
       } else if (hit.type === 'bot') {
         const victim = hit.entity;
         if (victim && victim !== bot && (this.game.deathmatch || victim.team !== bot.team)) {
-          this.game.damageBot?.(victim, damage, bot, hit.part, bot.weaponId);
+          this.game.damageBot?.(victim, damage, bot, hit.part, bot.weaponId, hit.point, dir);
         }
       } else if (effects?.bulletImpact) {
         effects.bulletImpact(hit.point, hit.normal, hit.collider?.surface || 'stone');
@@ -1757,10 +1766,20 @@ export class BotManager {
         return;
       }
       bot.state = 'combat';
-      if (bot.combatStrafeTimer <= 0) {
-        bot.combatStrafeTimer = rand(0.3, 0.95) / Math.max(0.6, profile.strafeFreq * 0.5);
-        bot.strafeDir = chance(0.5) ? 1 : -1;
-        bot.combatStop = chance(0.32);
+      if (bot.combatStrafeTimer <= 0 || (bot.combatStop && bot.reloading > 0)) {
+        const safeToPlant = !bot.combatStop && bot.reloading <= 0 && this._time-bot.lastDamageTime > .5;
+        bot.combatStop = safeToPlant && chance(.29);
+        bot.combatStrafeTimer = bot.combatStop ? rand(.12,.24) :
+          rand(.35,.76) / Math.max(.7, profile.strafeFreq * .5);
+        if (!bot.combatStop) {
+          const dx=bot.target.pos.x-bot.pos.x,dz=bot.target.pos.z-bot.pos.z;
+          this._sDir.set(-dz,0,dx).normalize();
+          this._sMid.copy(bot.pos).y+=.52;
+          const left=this.game.physics?.raycast?.(this._sMid,this._sDir,1.65)?.t ?? 1.65;
+          const right=this.game.physics?.raycast?.(this._sMid,this._sDir.negate(),1.65)?.t ?? 1.65;
+          bot.strafeDir = Math.abs(left-right)>.32 ? (left>right?1:-1) :
+            bot.strafeDir && chance(.68) ? -bot.strafeDir : chance(.5) ? 1 : -1;
+        }
       }
       if (bot.combatStop) {
         this._applyMove(bot, 0, 0, 0, dt);
@@ -2116,9 +2135,8 @@ export class BotManager {
     const hitLean = bot.hitReact * (bot.hitReactDir || 1) * 0.22;
     const moving = bot._moving && bot.onGround && bot.speed > 0.6;
     if (p.character) {
-      const bob = moving ? Math.abs(Math.sin(bot.animPhase)) * 0.02 : Math.sin(this._time * 1.7 + bot.seed * TAU) * 0.004;
-      bot.group.position.set(bot.pos.x, bot.pos.y + bob, bot.pos.z);
-      bot.group.rotation.set(0, bot.yaw + (p.character?.yawOffset || 0), hitLean);
+      bot.group.position.copy(bot.pos);
+      bot.group.rotation.set(0, bot.yaw + (p.character.yawOffset || 0), 0);
       p.character.update(dt, bot, moving);
       return;
     }
@@ -2152,6 +2170,14 @@ export class BotManager {
   _updateDeath(bot, dt) {
     if (!bot.group) return;
     bot.deathTime += dt;
+    if (bot.deathTime >= .44 && bot.deathTime - dt < .44)
+      this.game.audio?.play?.('bodyfall',{volume:bot.fallVolume,pan:this._panForPos(bot.pos)});
+    if (bot.parts?.character?.updateFall) {
+      bot.parts.character.updateFall(dt);
+      bot.corpseTimer = Math.max(0,bot.corpseTimer-dt);
+      bot.group.visible = bot.corpseTimer>0;
+      return;
+    }
     const t = Math.min(1, bot.deathTime / 0.7);
     const e = 1 - Math.pow(1 - t, 3);
     const p = bot.parts;
@@ -2160,12 +2186,6 @@ export class BotManager {
     bot.group.rotation.set(bot.fallSign * e * 1.45, bot.yaw + (p?.character?.yawOffset || 0), bot.fallTilt * e);
 
     if (p) {
-      if (p.character) {
-        p.character.mixer?.update(0);
-        bot.corpseTimer = Math.max(0, bot.corpseTimer - dt);
-        if (bot.corpseTimer <= 0) bot.group.visible = false;
-        return;
-      }
       const relax = Math.min(1, bot.deathTime / 0.6);
       p.legL.rotation.x = lerp(p.legL.rotation.x, 0.25, relax * 0.25);
       p.legR.rotation.x = lerp(p.legR.rotation.x, -0.15, relax * 0.25);

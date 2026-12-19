@@ -199,7 +199,7 @@ match._hostResolveShot(
 assert.ok(sameVisualTeamTarget.health < 100, 'FFA damage ignores matching CT/T visual team');
 assert.equal(match.phase, 'live');
 
-// A host-confirmed PvP kill increments score, heals the killer to the 100/100 cap,
+// A host-confirmed PvP kill increments score, heals the killer up to the 100/100 cap,
 // and schedules only the victim for a fast respawn.
 const hostRecord = match.players.get('host001');
 hostRecord.health = 23;
@@ -208,10 +208,10 @@ hostPlayer.health = 23;
 hostPlayer.armor = 17;
 match._hostKill('host001', 'player01', 'm4a1', true);
 assert.equal(hostRecord.kills, 1);
-assert.equal(hostRecord.health, 100);
-assert.equal(hostRecord.armor, 100);
-assert.equal(hostPlayer.health, 100, 'host killer receives authoritative health reward locally');
-assert.equal(hostPlayer.armor, 100, 'host killer receives authoritative armor reward locally');
+assert.equal(hostRecord.health, 58);
+assert.equal(hostRecord.armor, 37);
+assert.equal(hostPlayer.health, 58, 'host killer receives authoritative health reward locally');
+assert.equal(hostPlayer.armor, 37, 'host killer receives authoritative armor reward locally');
 assert.equal(sameVisualTeamTarget.deaths, 1);
 assert.equal(sameVisualTeamTarget.alive, false);
 assert.ok(sameVisualTeamTarget.respawnAt > Date.now());
@@ -219,8 +219,8 @@ assert.equal(match.phase, 'live', 'deathmatch kill never ends a team round');
 assert.deepEqual(match.teamScores, { CT: 0, T: 0 }, 'FFA score does not mutate team-round score');
 const rewardedKill = events.findLast((event) => event.type === 'kill');
 assert.equal(rewardedKill?.payload?.killReward, true);
-assert.equal(rewardedKill?.payload?.killerHealth, 100);
-assert.equal(rewardedKill?.payload?.killerArmor, 100);
+assert.equal(rewardedKill?.payload?.killerHealth, 58);
+assert.equal(rewardedKill?.payload?.killerArmor, 37);
 
 // Host-side duplicate protection: the same already-dead victim cannot grant a second frag/heal.
 hostRecord.health = 41;
@@ -389,13 +389,13 @@ assert.equal(board.ffa[0].id, 'host001');
   );
   assert.equal(purchasedTarget.alive, false, 'host accepts shot from newly authorized purchased weapon');
   assert.equal(buyer.kills, buyerKillsBefore + 1);
-  assert.equal(buyer.health, 100, 'remote killer record gets authoritative HP reward');
-  assert.equal(buyer.armor, 100, 'remote killer record gets authoritative armor reward');
+  assert.equal(buyer.health, 54, 'remote killer record gets authoritative HP reward');
+  assert.equal(buyer.armor, 27, 'remote killer record gets authoritative armor reward');
   match._sendSnapshot(Date.now());
   const rewardSnapshot = events.findLast((event) => event.type === 'snapshot');
   const buyerSnapshot = rewardSnapshot?.payload?.players?.find((player) => player.id === buyer.id);
-  assert.equal(buyerSnapshot?.health, 100, 'snapshot preserves rewarded health authority');
-  assert.equal(buyerSnapshot?.armor, 100, 'snapshot preserves rewarded armor authority');
+  assert.equal(buyerSnapshot?.health, 54, 'snapshot preserves rewarded health authority');
+  assert.equal(buyerSnapshot?.armor, 27, 'snapshot preserves rewarded armor authority');
   assert.equal(buyerSnapshot?.weaponId, 'ak47', 'snapshot exposes the host-authorized purchased weapon');
 }
 

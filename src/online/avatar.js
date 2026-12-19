@@ -396,13 +396,17 @@ export class RemoteAvatar {
     }
 
     // Modelo Quaternius (si estÃ¡ disponible) reemplaza el cuerpo procedural.
-    if (this._kenney) {
+    if (this._kenney && !this.alive) {
+      this._kenney.startFall(this.game.physics,this._targetVelocity);
+      this._kenney.updateFall(step);
+    } else if (this._kenney) {
       const moving = this.alive && this._speed > 0.45;
       this._kenney.update(step, {
         alive: this.alive,
         onGround: this.onGround,
         crouching: this.crouchAmount > 0.5,
         crouchDrop: this._communityCrouchDrop,
+        crouchAmount: this.crouchAmount,
         pitch: this.pitch,
         yaw: this.yaw,
         weaponId: this.weaponId,
@@ -412,8 +416,7 @@ export class RemoteAvatar {
         reloading: this.reloading,
         shooting: this._shootTimer > 0,
       }, moving);
-      const t = this.alive ? 0 : clamp(this._deathTime / DEATH_DURATION, 0, 1);
-      this._kenney.root.rotation.x = -t * 1.37;
+
     }
 
     // Flash de impacto.
@@ -428,13 +431,15 @@ export class RemoteAvatar {
     }
   }
 
-  playHit() {
+  playHit(direction, part, damage = 20) {
     if (this._disposed) return;
+    this._kenney?.impact?.(direction,part,damage,this.yaw);
     this._hitFlash = 1;
   }
 
   playShoot(duration = 0.16) {
     if (this._disposed || !this.alive) return;
+    this._kenney?.fire?.();
     this._shootTimer = Math.max(this._shootTimer, Math.max(0.06, Number(duration) || 0.16));
   }
 
@@ -442,6 +447,7 @@ export class RemoteAvatar {
     if (this._disposed) return;
     this.alive = false;
     this._targetAlive = false;
+    this._kenney?.startFall?.(this.game.physics,this._targetVelocity);
     this._deathTime = 0;
   }
 
@@ -457,6 +463,7 @@ export class RemoteAvatar {
     this._body.rotation.x = 0;
     this._body.position.y = 0;
     if (this._kenney) {
+      this._kenney.resetMotion?.();
       this._kenney.root.rotation.x = 0;
       this._kenney.setWeapon?.(this.weaponId);
     }

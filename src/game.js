@@ -14,6 +14,7 @@ import { buildAssaultMap, ASSAULT_MAP_INFO } from './world/assault_map.js';
 import { buildRedlineMap } from './world/redline_map.js';
 import { buildForgeMap } from './world/forge_map.js';
 import { DEFAULT_ONLINE_MAP, isOnlineMap, onlineMapLabel } from './world/online_map_pool.js';
+import { FieldRenderer } from './core/field-renderer.js';
 import { CharacterLibrary } from './characters.js';
 import { NameTagLayer } from './ui/name-tags.js';
 import { WeaponSystem } from './weapons.js';
@@ -41,6 +42,8 @@ const DEFAULT_SETTINGS = {
   rawInput: true,
   muted: false,
   hitSound: true,
+  hitMarkers: true,
+  renderQuality: 'balanced',
   fps: false,
   crosshairColor: '#78ff63',
   crosshairSize: 1,
@@ -160,6 +163,7 @@ export class Game {
     this.renderer.toneMappingExposure = 1.08;
     this.renderer.shadowMap.enabled = false;
     this.renderer.autoClear = true;
+    this.fieldRenderer = new FieldRenderer(this.renderer);
 
     this.input = new Input(canvas);
     this.input.sensitivity = this.settings.sensitivity;
@@ -573,6 +577,7 @@ export class Game {
   }
 
   applyMapEnvironment(map) {
+    this.fieldRenderer?.daylight.prepare(map);
     const amb = map.ambient || {};
     this.scene.background = new THREE.Color(amb.skyBottom || 0x8aa0a8);
     this.scene.fog = new THREE.Fog(
@@ -1015,7 +1020,11 @@ export class Game {
       const c=entity._ballisticProxy;
       c.root.position.copy(entity.pos);c.root.rotation.y=entity.yaw||0;
       c.root.scale.setScalar((entity.standHeight || (entity.crouching ? 1.8 : entity.height) || 1.8)/1.8);
-      c.update(dt,{...entity,velocity:entity.vel,speed:entity.getVelocity2D?.()||0},(entity.getVelocity2D?.()||0)>.6);
+      const speed=entity.getVelocity2D?.()||0;
+      c.update(dt,{velocity:entity.vel, speed, yaw:entity.yaw, pitch:entity.pitch,
+        onGround:entity.onGround, crouching:entity.crouching, crouchAmount:entity.crouchAmount,
+        crouchDrop:1.8*(1-(entity.crouchHeight||1.32)/(entity.standHeight||1.8)),
+        weaponId:this.weapons?.currentId, reloading:this.weapons?.reloading},speed>.6);
       entity._ballisticProxyTime=this.time;
       return characterHitboxes(c,entity.team);
     }
@@ -1086,10 +1095,10 @@ export class Game {
     return this.player.takeDamage(amount * mult, source, part, weaponId);
   }
 
-  damageBot(bot, amount, source, part = 'chest', weaponId = 'unknown') {
+  damageBot(bot, amount, source, part = 'chest', weaponId = 'unknown', point = null, direction = null) {
     if (!this.bots || !bot) return 0;
     const mult = hitgroupMultiplier(weaponId, part);
-    return this.bots.damageBot(bot, amount * mult, source, part, weaponId);
+    return this.bots.damageBot(bot, amount * mult, source, part, weaponId, point, direction);
   }
 
   addKillFeed(entry) {
@@ -1296,6 +1305,7 @@ export class Game {
         spread: weaponHud.spread ?? 0,
         hidden: this.ui.isBuyMenuOpen || !!weaponHud.scoped,
         sniper: !!weaponHud.scoped,
+        scoped: !!weaponHud.scoped,
         color: this.settings.crosshairColor,
         size: this.settings.crosshairSize,
       },
@@ -1518,6 +1528,8 @@ export class Game {
 
   spawnPlayer(team, spawn) {
     this.player.reset(team, spawn);
+    this.player._ballisticProxy?.resetMotion?.();
+    this.classicUI?.hud?.resetFeedback?.();
     if (this.matchConfig?.mode === 'deathmatch') {
       this.player.onGround = this.physics.hasGroundBelow(this.player, 0, 0, 0.3);
     }
@@ -1646,7 +1658,7 @@ export class Game {
     try {
       this.update(dt);
       this.movementDebug?.update(dt);
-      this.renderer.render(this.scene, this.camera);
+      this.fieldRenderer.render(this.scene,this.camera,this.state === 'menu' ? 'native' : this.settings.renderQuality);
       this.weapons?.viewmodel?.render?.(this.renderer);
       this.nameTags?.update();
     } catch (err) {

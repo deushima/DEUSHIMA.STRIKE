@@ -38,12 +38,15 @@ export function characterHitboxes(character,team) {
       // A pose-independent broad phase; only real animated triangles cause damage.
       mesh.boundingSphere=new THREE.Sphere(new THREE.Vector3(),1e5);
       mesh.boundingBox=null;
-      character.ballisticMeshes.push({mesh,team,part:'chest'});
+      character.ballisticMeshes.push({mesh,team,part:'chest',bounds:character.rayEnvelope?.clone()});
     }});
   }
   character.root.updateWorldMatrix(true,false);
   character.root.updateMatrixWorld(true);
-  for(const hb of character.ballisticMeshes) hb.mesh.skeleton.update();
+  for(const hb of character.ballisticMeshes) {
+    hb.bounds?.copy(character.rayEnvelope).applyMatrix4(character.root.matrixWorld);
+    hb.mesh.skeleton.update();
+  }
   return character.ballisticMeshes;
 }
 export function intersectHitbox(origin,direction,hb,maxDist) {
@@ -53,6 +56,7 @@ export function intersectHitbox(origin,direction,hb,maxDist) {
     return {t:point.distanceTo(origin),normal:direction.clone().negate(),part:hb.part};
   }
   caster.set(origin,direction);caster.near=0;caster.far=maxDist;
+  if(hb.bounds && !caster.ray.intersectsSphere(hb.bounds))return null;
   const hits=[];hb.mesh.raycast(caster,hits);
   hits.sort((a,b)=>a.distance-b.distance);
   const hit=hits[0];if(!hit)return null;

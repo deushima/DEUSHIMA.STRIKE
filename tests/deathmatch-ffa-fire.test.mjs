@@ -104,8 +104,8 @@ manager._fire(shooter, manager._weapon(shooter));
 assert.equal(game.player.alive, false, 'Deathmatch bot must kill a same-team player');
 assert.equal(game.player.health, 0);
 assert.equal(shooter.kills, 1, 'bot kill is credited in Deathmatch');
-assert.equal(shooter.health, 100, 'valid killer keeps Deathmatch 100 HP refill');
-assert.equal(shooter.armor, 100, 'valid killer keeps Deathmatch 100 armor refill');
+assert.equal(shooter.health, 90, 'valid killer keeps Deathmatch +35 HP refill');
+assert.equal(shooter.armor, 20, 'valid killer keeps Deathmatch +20 armor refill');
 
 // Bot -> bot, same visual team.
 game.player.alive = false;
@@ -116,8 +116,8 @@ manager._fire(botShooter, manager._weapon(botShooter));
 assert.equal(botVictim.alive, false, 'Deathmatch bot must kill a same-team bot');
 assert.equal(botVictim.health, 0);
 assert.equal(botShooter.kills, 1);
-assert.equal(botShooter.health, 100);
-assert.equal(botShooter.armor, 100);
+assert.equal(botShooter.health, 96);
+assert.equal(botShooter.armor, 20);
 
 // Bot -> player, different visual team. Shooter exclusion must not suppress a
 // legitimate CT/T opponent while neutral FFA remains active.
@@ -134,8 +134,8 @@ manager._fire(differentTeamShooter, manager._weapon(differentTeamShooter));
 assert.equal(game.player.alive, false, 'Deathmatch bot must kill a different-team player');
 assert.equal(game.player.health, 0);
 assert.equal(differentTeamShooter.kills, 1);
-assert.equal(differentTeamShooter.health, 100);
-assert.equal(differentTeamShooter.armor, 100);
+assert.equal(differentTeamShooter.health, 92);
+assert.equal(differentTeamShooter.armor, 20);
 
 // Bot -> bot, different visual team.
 game.player.alive = false;
@@ -146,8 +146,8 @@ manager._fire(differentBotShooter, manager._weapon(differentBotShooter));
 assert.equal(differentBotVictim.alive, false, 'Deathmatch bot must kill a different-team bot');
 assert.equal(differentBotVictim.health, 0);
 assert.equal(differentBotShooter.kills, 1);
-assert.equal(differentBotShooter.health, 100);
-assert.equal(differentBotShooter.armor, 100);
+assert.equal(differentBotShooter.health, 98);
+assert.equal(differentBotShooter.armor, 20);
 
 // Player -> bot, same visual team, through the normal local hitscan/damage path.
 game.player.team = 'CT';
@@ -164,8 +164,8 @@ assert.equal(playerHit?.entity, playerVictim, 'Deathmatch player hits same-team 
 game.damageBot(playerVictim, 40, game.player, playerHit.part, 'm4a1');
 assert.equal(playerVictim.alive, false);
 assert.equal(game.player.kills, 1);
-assert.equal(game.player.health, 100);
-assert.equal(game.player.armor, 100);
+assert.equal(game.player.health, 83);
+assert.equal(game.player.armor, 32);
 
 // Player -> bot, different visual team. The local-player origin heuristic must
 // exclude only the player itself, never a valid T target.
@@ -178,8 +178,8 @@ assert.equal(differentPlayerHit?.entity, differentPlayerVictim, 'Deathmatch play
 game.damageBot(differentPlayerVictim, 40, game.player, differentPlayerHit.part, 'm4a1');
 assert.equal(differentPlayerVictim.alive, false);
 assert.equal(game.player.kills, 2);
-assert.equal(game.player.health, 100);
-assert.equal(game.player.armor, 100);
+assert.equal(game.player.health, 81);
+assert.equal(game.player.armor, 28);
 
 // Classic regression: same-team actors remain friendly and therefore cannot
 // be hit merely because shooter exclusion exists.

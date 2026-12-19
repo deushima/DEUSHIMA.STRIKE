@@ -10,8 +10,8 @@ export function aimDirection(yaw,pitch,out=new THREE.Vector3()) {
 // their RNG/distribution is not claimed to be Valve's closed runtime algorithm.
 export function shotDirections(id,aim,punch,accuracy,{dispersion=true}={}) {
   const p=CS2_PROFILES[id];
-  const yaw=Math.atan2(-aim.x,-aim.z)+punch.yaw;
-  const pitch=Math.asin(THREE.MathUtils.clamp(aim.y,-1,1))+punch.pitch;
+  const yaw=Math.atan2(-aim.x,-aim.z)+(punch.boreYaw ?? punch.yaw);
+  const pitch=Math.asin(THREE.MathUtils.clamp(aim.y,-1,1))+(punch.borePitch ?? punch.pitch);
   const forward=aimDirection(yaw,pitch);
   const right=new THREE.Vector3().crossVectors(forward,new THREE.Vector3(0,1,0)).normalize();
   const up=new THREE.Vector3().crossVectors(right,forward).normalize();

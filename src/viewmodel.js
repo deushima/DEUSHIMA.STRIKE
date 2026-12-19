@@ -160,15 +160,30 @@ export class ViewModel {
     this.muzzleAnchor = new THREE.Object3D();
     this.root.add(this.muzzleAnchor);
 
-    const flashMat = new THREE.MeshBasicMaterial({
-      color: 0xffd280,
-      transparent: true,
-      opacity: 0.95,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.DoubleSide,
+    // Soft, short combustion plume. One layer at the gun's real muzzle.
+    const flashMat = new THREE.ShaderMaterial({
+      transparent:true, blending:THREE.AdditiveBlending, depthWrite:false,
+      side:THREE.DoubleSide, forceSinglePass:true,
+      uniforms:{power:{value:1}},
+      vertexShader:`varying vec2 p;
+        void main(){
+          p=uv*2.-1.;
+          gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
+        }`,
+      fragmentShader:`varying vec2 p; uniform float power;
+        void main(){
+          float r=length(p);
+          float a=atan(p.y,p.x+.0001);
+          float jets=pow(.5+.5*cos(5.*a+.5*sin(3.*a)+.84*r),9.);
+          float filament=pow(.5+.5*cos(9.*a+.72*sin(a*5.)),16.);
+          float plume=exp(-r*(8.-5.6*jets));
+          float core=exp(-r*r*49.);
+          float fade=1.-smoothstep(.68,1.,r);
+          vec3 flame=mix(vec3(1.,.32,.055),vec3(1.,.91,.66),clamp(core+.75*plume,0.,1.));
+          gl_FragColor=vec4(flame,fade*power*min(1.,.9*core+2.*plume+.38*filament*exp(-3.5*r)));
+        }`,
     });
-    this.flashMesh = new THREE.Mesh(new THREE.CircleGeometry(0.085, 8), flashMat);
+    this.flashMesh = new THREE.Mesh(new THREE.PlaneGeometry(.31,.31), flashMat);
     this.flashMesh.visible = false;
     this.flashMesh.renderOrder = 25;
     this.flashMesh.frustumCulled = false;
@@ -694,7 +709,8 @@ export class ViewModel {
     this.flashT = 0.055;
     if (this.flashMesh) {
       this.flashMesh.rotation.z = Math.random() * Math.PI * 2;
-      this.flashMesh.scale.setScalar(rand(0.7, 1.15));
+      this.flashMesh.scale.setScalar(rand(.84,1.18)*Math.sqrt(weapon?.flashScale||1));
+      this.flashMesh.material.uniforms.power.value=1;
       this.flashMesh.visible = true;
     }
   }
@@ -722,6 +738,10 @@ export class ViewModel {
     this.muzzleAnchor.updateWorldMatrix(true, false);
     this.muzzleAnchor.getWorldPosition(target);
     this.game.camera.updateWorldMatrix(true, false);
+    // Convert between the two perspectives at a fixed half-metre depth.
+    const view=this.camera.projectionMatrix.elements, world=this.game.camera.projectionMatrix.elements;
+    const factor=.5/Math.max(.05,-target.z);
+    target.set(target.x*factor*view[0]/world[0],target.y*factor*view[5]/world[5],-.5);
     return target.applyMatrix4(this.game.camera.matrixWorld);
   }
 
@@ -747,6 +767,7 @@ export class ViewModel {
       this.flashT -= dt;
       if (this.flashT <= 0 && this.flashMesh) this.flashMesh.visible = false;
     }
+    this.viewLight.intensity=1.1+Math.max(0,this.flashT)*15;
     const deployTarget = 1;
     this.deploy = expDamp(this.deploy, deployTarget, 14, dt);
     if (this.deploy > 0.999) this.deploy = 1;
@@ -885,7 +906,7 @@ export class ViewModel {
       const m = this.models.get(this.currentId);
       if (m) {
         this.flashMesh.position.copy(m.muzzle);
-        this.flashMesh.position.z -= 0.03;
+        this.flashMesh.material.uniforms.power.value=Math.min(1,this.flashT*32);
         this.flashMesh.visible = true;
       }
     }

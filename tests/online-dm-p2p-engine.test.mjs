@@ -225,10 +225,10 @@ assert.equal(hostMatch.local.deaths, 1);
 assert.equal(guestMatch.players.get(HOST_ID).deaths, 1);
 assert.equal(hostMatch.players.get(GUEST_ID).kills, 1);
 assert.equal(guestMatch.local.kills, 1);
-assert.equal(guestSide.player.health, 100, 'guest killer gets authoritative 100 HP');
-assert.equal(guestSide.player.armor, 100, 'guest killer gets authoritative 100 armor');
-assert.equal(guestMatch.local.health, 100);
-assert.equal(guestMatch.local.armor, 100);
+assert.equal(guestSide.player.health, 53, 'guest killer gets authoritative +35 HP');
+assert.equal(guestSide.player.armor, 26, 'guest killer gets authoritative +20 armor');
+assert.equal(guestMatch.local.health, 53);
+assert.equal(guestMatch.local.armor, 26);
 assert.ok(
   hostDeathDeadline - guestKillStartedAt >= 1250 && hostDeathDeadline - guestKillStartedAt <= 1500,
   `host respawn deadline drifted from 1.35s: ${hostDeathDeadline - guestKillStartedAt}ms`,
@@ -238,8 +238,8 @@ const firstKillPacket = wire.find((packet) => packet.type === 'kill');
 assert.ok(firstKillPacket, 'first authoritative kill packet exists');
 assert.equal(firstKillPacket.payload.killerId, GUEST_ID);
 assert.equal(firstKillPacket.payload.victimId, HOST_ID);
-assert.equal(firstKillPacket.payload.killerHealth, 100);
-assert.equal(firstKillPacket.payload.killerArmor, 100);
+assert.equal(firstKillPacket.payload.killerHealth, 53);
+assert.equal(firstKillPacket.payload.killerArmor, 26);
 
 // Duplicate/replayed host kill packet cannot duplicate score or refill.
 guestSide.player.health = 63;
@@ -290,8 +290,8 @@ assert.equal(authoritativeGuest.deaths, 1);
 assert.equal(guestMatch.local.deaths, 1);
 assert.equal(hostMatch.local.kills, 1);
 assert.equal(guestMatch.players.get(HOST_ID).kills, 1);
-assert.equal(hostSide.player.health, 100, 'host killer gets authoritative 100 HP');
-assert.equal(hostSide.player.armor, 100, 'host killer gets authoritative 100 armor');
+assert.equal(hostSide.player.health, 59, 'host killer gets authoritative +35 HP');
+assert.equal(hostSide.player.armor, 29, 'host killer gets authoritative +20 armor');
 assert.ok(
   guestDeathDeadline - hostKillStartedAt >= 1250 && guestDeathDeadline - hostKillStartedAt <= 1500,
   `guest respawn deadline drifted from 1.35s: ${guestDeathDeadline - hostKillStartedAt}ms`,
@@ -332,8 +332,8 @@ assert.equal(guestMatch.local.kills, 1);
 assert.equal(guestMatch.local.deaths, 1);
 assert.equal(hostSide.player.alive, true);
 assert.equal(guestSide.player.alive, true);
-assert.equal(hostSide.player.health, 100);
-assert.equal(hostSide.player.armor, 100);
+assert.equal(hostSide.player.health, 59);
+assert.equal(hostSide.player.armor, 29);
 assert.equal(guestSide.player.health, 100);
 assert.equal(guestSide.player.armor, 100);
 
@@ -342,5 +342,5 @@ assert.ok(p2pTypes.indexOf('dmBuy') < p2pTypes.indexOf('shot'), 'purchase author
 assert.equal(wire.filter((packet) => packet.type === 'respawn').length, 2, 'one authoritative respawn per death');
 
 console.log(
-  'Online DM engine P2P OK: CT/CT reciprocal kills, ordered buy authority, 100/100 refill, 1.35s respawns and replay de-duplication',
+  'Online DM engine P2P OK: CT/CT reciprocal kills, ordered buy authority, +35/+20 refill, 1.35s respawns and replay de-duplication',
 );

@@ -1,4 +1,5 @@
 import * as THREE from '../../vendor/three.module.js';
+import { ContactPool } from './impact-fx.js';
 import { rand, canvasTexture, clamp } from './utils.js';
 
 const SURFACE_COLORS = {
@@ -170,6 +171,7 @@ class ParticlePool {
       this.colors[o + 1] = p.color.g;
       this.colors[o + 2] = p.color.b;
     }
+    this.points.visible = any;
     if (any) {
       this.geometry.attributes.position.needsUpdate = true;
       this.geometry.attributes.color.needsUpdate = true;
@@ -187,17 +189,21 @@ class ParticlePool {
 class TracerPool {
   constructor(scene, max = 28) {
     this.max = max;
-    this.tracers = Array.from({ length: max }, () => ({ life: 0, maxLife: 0.07 }));
+    this.tracers = Array.from({ length: max }, () => ({
+      life:0, maxLife:.057, from:new THREE.Vector3(), to:new THREE.Vector3(),
+    }));
     this.cursor = 0;
     this.positions = new Float32Array(max * 6);
     this.geometry = new THREE.BufferGeometry();
     this.geometry.setAttribute('position', new THREE.BufferAttribute(this.positions, 3));
     this.geometry.setIndex(new THREE.BufferAttribute(new Uint16Array(max * 2), 1));
     this.geometry.setDrawRange(0, 0);
+    this.colors = new Float32Array(max*6);
+    this.geometry.setAttribute('color',new THREE.BufferAttribute(this.colors,3));
     this.material = new THREE.LineBasicMaterial({
-      color: 0xffcf7a,
+      vertexColors:true,
       transparent: true,
-      opacity: 0.65,
+      opacity: .8,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       linewidth: 1,
@@ -218,10 +224,25 @@ class TracerPool {
     this.positions[o + 3] = to.x;
     this.positions[o + 4] = to.y;
     this.positions[o + 5] = to.z;
-    this.tracers[i].life = 0.07;
-    this.tracers[i].maxLife = 0.07;
+    const segment=this.tracers[i];
+    segment.from.copy(from);
+    segment.to.copy(to);
+    segment.life=segment.maxLife;
+    this.paint(i,1);
     this.geometry.attributes.position.needsUpdate = true;
     this.updateDrawRange();
+  }
+
+  paint(i,opacity) {
+    const t=this.tracers[i];
+    const tail=.09+.86*(1-opacity);
+    const p=this.geometry.attributes.position;
+    p.setXYZ(i*2, THREE.MathUtils.lerp(t.from.x,t.to.x,tail),
+      THREE.MathUtils.lerp(t.from.y,t.to.y,tail),THREE.MathUtils.lerp(t.from.z,t.to.z,tail));
+    const c=this.geometry.attributes.color;
+    c.setXYZ(i*2,.012,.006,.002);
+    c.setXYZ(i*2+1,opacity*1.85,opacity*.92,opacity*.28);
+    p.needsUpdate=c.needsUpdate=true;
   }
 
   updateDrawRange() {
@@ -236,6 +257,7 @@ class TracerPool {
     }
     index.needsUpdate = true;
     this.geometry.setDrawRange(0, count);
+    this.lines.visible=count>0;
   }
 
   update(dt) {
@@ -243,7 +265,8 @@ class TracerPool {
     for (let i = 0; i < this.max; i++) {
       const t = this.tracers[i];
       if (t.life > 0) {
-        t.life -= dt;
+        t.life -= Math.min(dt,.036);
+        if(t.life>0)this.paint(i,t.life/t.maxLife);
         if (t.life <= 0) {
           changed = true;
         }
@@ -251,7 +274,7 @@ class TracerPool {
     }
     if (changed) {
       this.updateDrawRange();
-      this.material.opacity = 0.55;
+      this.lines.visible = this.geometry.drawRange.count > 0;
     }
   }
 
@@ -267,7 +290,7 @@ class DecalPool {
     this.max = max;
     this.cursor = 0;
     this.texture = decalTexture();
-    this.geometry = new THREE.PlaneGeometry(0.22, 0.22);
+    this.geometry = new THREE.PlaneGeometry(0.165, 0.165);
     this.materials = {};
     for (const [key, color] of Object.entries(SURFACE_COLORS)) {
       this.materials[key] = new THREE.MeshBasicMaterial({
@@ -341,6 +364,7 @@ export class Effects {
       renderOrder: 3,
     });
     this.tracers = new TracerPool(this.scene, 32);
+    this.contacts = new ContactPool(this.scene);
     this.decals = new DecalPool(this.scene, 72);
     this.shells = [];
     this.muzzleSprites = [];
@@ -377,7 +401,8 @@ export class Effects {
   }
 
   _initShellPool() {
-    const geo = new THREE.BoxGeometry(0.018, 0.018, 0.05);
+    const geo = new THREE.CylinderGeometry(.007,.009,.039,8);
+    geo.rotateX(Math.PI/2);
     const mat = new THREE.MeshStandardMaterial({ color: 0xb58a3c, metalness: 0.8, roughness: 0.3 });
     for (let i = 0; i < 24; i++) {
       const m = new THREE.Mesh(geo, mat);
@@ -403,7 +428,7 @@ export class Effects {
     const metal = surface === 'metal';
     const glass = surface === 'glass';
     const fragments = metal ? 6 : glass ? 3 : surface === 'wood' ? 1 : 2;
-    const n = normal.normalize();
+    const n = normal.clone().normalize();
     for (let i = 0; i < fragments; i++) {
       const v = n.clone().multiplyScalar(rand(0.8, 3.4));
       v.x += (Math.random() - 0.5) * 3.2;
@@ -427,29 +452,24 @@ export class Effects {
     if (metal && Math.random() < 0.24) this.game.audio.play('ricochet', { volume: 0.35, pan: rand(-0.6, 0.6) });
   }
 
-  blood(point, direction = null) {
-    const dir = direction ? direction.clone().normalize() : new THREE.Vector3(0, 1, 0);
-    for (let i = 0; i < 12; i++) {
-      const v = dir.clone().multiplyScalar(rand(0.5, 3.2));
-      v.x += (Math.random() - 0.5) * 2.4;
-      v.y += Math.random() * 2;
-      v.z += (Math.random() - 0.5) * 2.4;
-      this.sparks.spawn(point, v, new THREE.Color(0x8e0b0b), rand(0.18, 0.5), { gravity: 15, drag: 0.97 });
-    }
+  blood(point, direction=null, part='chest', damage=25) {
+    if (point && damage>0) this.contacts.spawn(point,direction,part,damage);
   }
 
   tracer(from, to, color = 0xffcf7a) {
     this.tracers.spawn(from, to);
   }
 
-  muzzleFlash(position, dir, scale = 1) {
-    const p = this.muzzleSprites.find((m) => m.life <= 0) || this.muzzleSprites[0];
-    p.life = 0.055;
-    p.sprite.visible = true;
-    p.sprite.position.copy(position).addScaledVector(dir, 0.12);
-    p.sprite.scale.setScalar((0.55 + Math.random() * 0.25) * scale);
-    p.sprite.material.rotation = Math.random() * Math.PI * 2;
-    p.sprite.material.opacity = 0.95;
+  muzzleFlash(position, dir, scale = 1, firstPerson = false) {
+    if (!firstPerson) {
+      const p = this.muzzleSprites.find((m) => m.life <= 0) || this.muzzleSprites[0];
+      p.life = 0.055;
+      p.sprite.visible = true;
+      p.sprite.position.copy(position).addScaledVector(dir, 0.12);
+      p.sprite.scale.setScalar((.19 + Math.random()*.095) * scale);
+      p.sprite.material.rotation = Math.random() * Math.PI * 2;
+      p.sprite.material.opacity = 0.95;
+    }
     const l = this.muzzleLights.find((x) => x.life <= 0) || this.muzzleLights[0];
     l.life = 0.055;
     l.light.position.copy(position);
@@ -463,8 +483,10 @@ export class Effects {
     s.mesh.position.copy(position);
     s.vel.set(dir.x * rand(1, 2) + rand(-0.5, 0.5), rand(1.5, 2.8), dir.z * rand(1, 2) + rand(-0.5, 0.5));
     s.spin.set(rand(-14, 14), rand(-14, 14), rand(-14, 14));
-    s.life = 3.5;
+    s.life = 2.4;
     s.grounded = false;
+    s.bounces = 0;
+    s.floor = this.game.physics?.raycast?.(position, new THREE.Vector3(0,-1,0), 15)?.point?.y ?? position.y-2;
   }
 
   explosion(position) {
@@ -542,6 +564,7 @@ export class Effects {
   update(dt) {
     this.sparks.update(dt);
     this.smokeParticles.update(dt);
+    this.contacts.update(Math.min(.04,dt), this.game);
     this.tracers.update(dt);
     this.decals.update(dt);
 
@@ -571,10 +594,15 @@ export class Effects {
         s.mesh.rotation.x += s.spin.x * dt;
         s.mesh.rotation.y += s.spin.y * dt;
         s.mesh.rotation.z += s.spin.z * dt;
-        if (s.mesh.position.y < 0.02) {
-          s.mesh.position.y = 0.02;
-          s.vel.multiplyScalar(0.2);
-          s.grounded = true;
+        if (s.mesh.position.y < s.floor + .009) {
+          s.mesh.position.y = s.floor + .009;
+          s.vel.multiplyScalar(.51);
+          s.vel.y = -s.vel.y*.61;
+          s.spin.multiplyScalar(.52);
+          if (++s.bounces >= 2 || s.vel.y < .45) {
+            s.grounded = true;
+            s.mesh.rotation.set(0, s.mesh.rotation.y, 0);
+          }
         }
       }
     }
@@ -621,6 +649,7 @@ export class Effects {
     this.sparks.dispose();
     this.smokeParticles.dispose();
     this.tracers.dispose();
+    this.contacts.dispose();
     this.decals.dispose();
     for (const s of this.shells) s.mesh.removeFromParent();
     this._shellGeo.dispose();

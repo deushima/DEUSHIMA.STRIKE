@@ -1,3 +1,4 @@
+import { HitFeedback, drawFieldHud, drawIncoming } from './combat-hud.js';
 import { DamagePulse } from './damage-pulse.js';
 import { WEAPON_ASSETS } from '../weapon-assets.js';
 import { DEFAULT_OFFLINE_DUEL_MAP, OFFLINE_DUEL_MAPS, isOfflineDuelMap } from './offline-maps.js';
@@ -50,6 +51,7 @@ class ClassicHUD {
     this.tints = new Map();
     this.killfeed = [];
     this.damageHits = [];
+    this.confirmation = new HitFeedback();
     this.healthPulse = new DamagePulse();
     this.armorPulse = new DamagePulse();
     this.lastVitals = null;
@@ -217,7 +219,7 @@ class ClassicHUD {
     const oy = (this.canvas.height - H * s) / 2;
     ctx.setTransform(s, 0, 0, s, ox, oy);
     if (!this.hudData) {
-      this._fallbackHud(game);
+      this._fallbackHud(game, now, ox / s);
       return;
     }
     const hud = (() => { try { return game.getHudState(); } catch (err) { this._err = err.message; return null; } })();
@@ -279,6 +281,7 @@ class ClassicHUD {
     // killfeed
     this._drawDamage(now);
     this._killfeed(now);
+    if (game.settings.hitMarkers !== false) this.confirmation.draw(ctx, now, this.reducedMotion);
   }
   _colon(x, y, color) {
     const ctx = this.ctx;
@@ -296,7 +299,7 @@ class ClassicHUD {
     ctx.globalAlpha = 0.82;
     if (this.radar) ctx.drawImage(this.radar, x, y, size, size);
     else {
-      ctx.fillStyle = 'rgba(29, 48, 27, 0.72)';
+      ctx.fillStyle = 'rgba(8, 17, 22, 0.86)';
       ctx.beginPath();
       ctx.arc(x + size / 2, y + size / 2, size / 2 - 2, 0, Math.PI * 2);
       ctx.fill();
@@ -308,7 +311,7 @@ class ClassicHUD {
     // Geometra de colisiones del mapa, como las lneas del radar original.
     const mapData = this.game?.map;
     if (mapData?.colliders?.length) {
-      ctx.strokeStyle = 'rgba(20, 80, 35, 0.75)';
+      ctx.strokeStyle = 'rgba(189, 208, 215, 0.38)';
       ctx.lineWidth = 0.7;
       for (const c of mapData.colliders) {
         const box = c?.box || c;
@@ -334,57 +337,29 @@ class ClassicHUD {
       ctx.strokeStyle = GREEN;
       ctx.beginPath();
       ctx.moveTo(px, py);
-      ctx.lineTo(px + Math.sin(p.yaw || 0) * 7, py - Math.cos(p.yaw || 0) * 7);
+      ctx.lineTo(px - Math.sin(p.yaw || 0) * 7, py - Math.cos(p.yaw || 0) * 7);
       ctx.stroke();
     }
     ctx.restore();
-    ctx.strokeStyle = 'rgba(120,255,99,0.45)';
+    ctx.strokeStyle = 'rgba(220,235,240,0.48)';
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.arc(x + size / 2, y + size / 2, size / 2 - 2, 0, Math.PI * 2);
     ctx.stroke();
   }
-  _fallbackHud(game) {
-    const ctx = this.ctx;
-    let hud;
-    try { hud = game.getHudState(); } catch { return; }
+  resetFeedback() {
+    this.confirmation.reset();
+    this.damageHits.length = 0;
+  }
+  _fallbackHud(game, now, margin) {
+    const hud = game.getHudState();
     if (!hud) return;
-    const r = hud.round || {};
-    const weapon = hud.weapon || {};
-    const p = game.player || {};
-    const left = (text, x, y, color = '#e8ddc1', size = 13, align = 'left') => {
-      ctx.textAlign = align;
-      ctx.fillStyle = color;
-      ctx.font = `700 ${size}px Tahoma, Verdana, Arial, sans-serif`;
-      ctx.lineWidth = 2;
-      ctx.strokeStyle = 'rgba(0,0,0,.72)';
-      ctx.strokeText(String(text), x, y);
-      ctx.fillText(String(text), x, y);
-    };
-    // The public build has no licensed GoldSrc HUD atlas. Keep its HUD
-    // legible without four opaque boxes competing with the 3D scene.
-    if (hud.radar) this._drawRadar(hud.radar, 18, 57, 108);
-    if (!game.duel && !hud.online) left(`$${Math.round(hud.money || 0)}`, 18, 30, this.accent, 16);
-    left(`${hud.mapName || 'AIM_REDLINE'}`, 18, 48, '#b9b4a1', 9);
-    left(`RONDA ${r.round || 1}`, 300, 30, '#d8d2ba', 11);
-    left(`${r.scoreCT || 0}  :  ${r.scoreT || 0}`, 300, 48, '#e8ddc1', 12);
-    if (Number(r.timeLeft) > 0) left(`${Math.ceil(r.timeLeft)}`, 326, 66, this.accent, 10);
-    const vitals = this._vitalColors(hud.health, hud.armor, performance.now());
-    ctx.fillStyle = vitals.health;
-    ctx.fillRect(19, 414, 22, 8);
-    ctx.fillRect(26, 407, 8, 22);
-    ctx.fillStyle = vitals.armor;
-    ctx.beginPath(); ctx.moveTo(19, 438); ctx.lineTo(40, 438); ctx.lineTo(38, 452); ctx.lineTo(30, 459); ctx.lineTo(21, 452); ctx.closePath(); ctx.fill();
-    left(`${Math.max(0, Math.round(p.health ?? hud.health ?? 100))}`, 48, 425, vitals.health, 18);
-    left(`${Math.max(0, Math.round(p.armor ?? hud.armor ?? 0))}`, 48, 452, vitals.armor, 15);
-    left(`${weapon.name || 'ARMA'}`, 620, 424, '#d8d2ba', 10, 'right');
-    left(`${weapon.ammo ?? 0} / ${weapon.reserve ?? 0}`, 620, 446, '#ffffff', 16, 'right');
-    left('BALAS', 620, 462, '#9a947f', 8, 'right');
-    this._crosshair({
-      color: this.game?.settings?.crosshairColor || '#78ff63',
-      spread: weapon.spread || 0,
-      hidden: false,
-    });
+    drawFieldHud(this, hud, now, margin);
+    if (hud.alive && !hud.crosshair.hidden) this._crosshair(hud.crosshair);
+    if (hud.alive && hud.crosshair.scoped) this._scope();
+    this._drawDamage(now);
+    this._killfeed(now, margin);
+    if (game.settings.hitMarkers !== false) this.confirmation.draw(this.ctx, now, this.reducedMotion);
   }
 
   _crosshair(ch) {
@@ -392,7 +367,7 @@ class ClassicHUD {
     const cx = 320, cy = 240;
     const spread = Math.max(0, Number(ch.spread) || 0);
     const gap = 3 + Math.min(14, spread * 1.6);
-    const len = 5;
+    const len = 5 * (Number(ch.size) || 1);
     ctx.save();
     ctx.strokeStyle = ch.color || GREEN;
     ctx.globalAlpha = 0.95;
@@ -402,21 +377,22 @@ class ClassicHUD {
     ctx.moveTo(cx, cy + gap); ctx.lineTo(cx, cy + gap + len);
     ctx.moveTo(cx - gap, cy); ctx.lineTo(cx - gap - len, cy);
     ctx.moveTo(cx + gap, cy); ctx.lineTo(cx + gap + len, cy);
-    ctx.stroke();
+    ctx.lineWidth = 2.05; ctx.strokeStyle = '#061008a8'; ctx.stroke();
+    ctx.lineWidth = .95; ctx.strokeStyle = ch.color || GREEN; ctx.stroke();
     ctx.restore();
   }
   _scope() {
-    if (!this.sniperScope) return;
+    const halfWidth = this.canvas.width / (2 * this.ctx.getTransform().a);
     const ctx = this.ctx;
     const cx = 320, cy = 240;
     const r = 210;
     ctx.save();
     ctx.fillStyle = '#000';
     ctx.beginPath();
-    ctx.rect(0, 0, 640, 480);
+    ctx.rect(cx - halfWidth, -240, halfWidth * 2, 960);
     ctx.arc(cx, cy, r, 0, Math.PI * 2, true);
     ctx.fill('evenodd');
-    ctx.strokeStyle = 'rgba(210,210,210,0.35)';
+    ctx.strokeStyle = '#111a';
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(cx - r, cy); ctx.lineTo(cx - 28, cy);
@@ -424,6 +400,9 @@ class ClassicHUD {
     ctx.moveTo(cx, cy - r); ctx.lineTo(cx, cy - 28);
     ctx.moveTo(cx, cy + 28); ctx.lineTo(cx, cy + r);
     ctx.stroke();
+    ctx.lineWidth = .5;
+    ctx.beginPath(); ctx.moveTo(cx-28,cy); ctx.lineTo(cx+28,cy);
+    ctx.moveTo(cx,cy-28); ctx.lineTo(cx,cy+28); ctx.stroke();
     ctx.strokeStyle = 'rgba(0,0,0,0.6)';
     ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke();
     ctx.restore();
@@ -431,7 +410,10 @@ class ClassicHUD {
   _drawDamage(now) {
     this.damageHits = this.damageHits.filter((d) => now - d.time < 1300);
     const item = this.hudData?.dmg_bio;
-    if (!item) return;
+    if (!item) {
+      for (const d of this.damageHits) if (now - d.time < 720) drawIncoming(this.ctx, d.angle, now - d.time);
+      return;
+    }
     const img = this.images.get(item.sprite);
     if (!img) return;
     const src = this.tinted(img, RED);
@@ -449,10 +431,10 @@ class ClassicHUD {
       ctx.restore();
     }
   }
-  _killfeed(now) {
+  _killfeed(now, margin = 0) {
     const ctx = this.ctx;
     this.killfeed = this.killfeed.filter((k) => now - k.time < 6000);
-    let y = 8;
+    let y = this.game.online ? 44 : 11;
     for (const k of this.killfeed) {
       ctx.save();
       ctx.font = '11px "Trebuchet MS", Tahoma, sans-serif';
@@ -461,9 +443,9 @@ class ClassicHUD {
       const label = `${k.killer}  ${k.hs ? '☠' : '×'}  ${k.victim}`;
       const w = ctx.measureText(label).width + 12;
       ctx.fillStyle = 'rgba(0,0,0,0.65)';
-      ctx.fillRect(640 - w - 8, y, w, 18);
+      ctx.fillRect(640 + margin - w - 12, y, w, 18);
       ctx.fillStyle = '#d8d2ba';
-      ctx.fillText(label, 640 - 14, y + 4);
+      ctx.fillText(label, 640 + margin - 18, y + 4);
       y += 21;
       ctx.restore();
     }
@@ -941,6 +923,8 @@ class ClassicPause {
         ${this._row('fov', 'Campo de visión', 70, 110, 1)}
         <div class="cp-row"><label>Color de mira</label><input type="color" data-setting="crosshairColor" value="${s.crosshairColor}"><span></span></div>
         ${this._row('crosshairSize', 'Tamaño de mira', 0.5, 2, 0.1)}
+        <div class="cp-row"><label for="cp-quality">Efectos gráficos</label><select id="cp-quality" data-setting="renderQuality"><option value="native" ${s.renderQuality === 'native' ? 'selected' : ''}>Rendimiento</option><option value="balanced" ${s.renderQuality === 'balanced' ? 'selected' : ''}>Equilibrado</option><option value="high" ${s.renderQuality === 'high' ? 'selected' : ''}>Alta calidad</option></select><span></span></div>
+        <label class="cp-check"><input type="checkbox" data-setting="hitMarkers" ${s.hitMarkers !== false ? 'checked' : ''}> Mostrar impactos en la mira</label>
         <label class="cp-check"><input type="checkbox" data-setting="fps" ${s.fps ? 'checked' : ''}> Mostrar FPS</label>
         <div class="cp-row"><label for="cp-hud-theme">Color del HUD</label><select id="cp-hud-theme" data-setting="hudTheme"><option value="olive" ${s.hudTheme !== 'classic' ? 'selected' : ''}>GoldSrc Olive</option><option value="classic" ${s.hudTheme === 'classic' ? 'selected' : ''}>CS 1.6 Classic</option></select><span></span></div>`;
     } else if (this.tab === 'server') {
@@ -1045,6 +1029,8 @@ export async function installClassic(game) {
     clearTimeout(game._classicBannerTimer);
     if (ms > 0) game._classicBannerTimer = setTimeout(() => el.classList.remove('show'), ms);
   };
+  game.ui.showHitmarker = (head, damage) => hud.confirmation.push(performance.now(), head, damage);
+  game.ui.showKillConfirm = head => hud.confirmation.push(performance.now(), head, 0, true);
   const originalKill = game.ui.addKillFeed?.bind(game.ui);
   if (originalKill) {
     game.ui.addKillFeed = (entry) => {

@@ -16,7 +16,7 @@ export class HitHistory {
     const frames = this.players.get(id) || [];
     if (frames.length && time - frames.at(-1).time < 1000 / 30) return;
     const pose = boxes.map(hb => hb.mesh ? {
-      hb, matrix: hb.mesh.matrixWorld.clone(),
+      hb, matrix: hb.mesh.matrixWorld.clone(), bounds:hb.bounds?.clone(),
       bones: hb.mesh.skeleton?.bones.map(bone => bone.matrixWorld.clone()) || [],
     } : { hb, box: hb.box.clone() });
     frames.push({ time, pose });
@@ -43,6 +43,14 @@ export class HitHistory {
         const box = new THREE.Box3(p.box.min.clone().lerp(q.box.min, t), p.box.max.clone().lerp(q.box.max, t));
         contact = intersectHitbox(origin, dir, { ...hb, box }, best?.t ?? range);
       } else {
+        // Cull with the historical bounds. A runner may be several metres
+        // beyond the ray by the time a delayed shot reaches the host.
+        const bounds=p.bounds?.clone();
+        if (bounds && q.bounds) {
+          bounds.center.lerp(q.bounds.center,t);
+          bounds.radius=Math.max(bounds.radius,q.bounds.radius);
+          if(!new THREE.Ray(origin,dir).intersectsSphere(bounds))continue;
+        }
         const mesh = hb.mesh, bones = mesh.skeleton?.bones || [];
         const savedMatrix = mesh.matrixWorld.clone(), savedBones = bones.map(bone => bone.matrixWorld.clone());
         const savedBindInverse = mesh.bindMatrixInverse?.clone();
@@ -50,7 +58,7 @@ export class HitHistory {
           mixMatrix(mesh.matrixWorld, p.matrix, q.matrix, t);
           if (mesh.isSkinnedMesh && mesh.bindMode === 'attached') mesh.bindMatrixInverse.copy(mesh.matrixWorld).invert();
           bones.forEach((bone, j) => mixMatrix(bone.matrixWorld, p.bones[j], q.bones[j], t));
-          contact = intersectHitbox(origin, dir, hb, best?.t ?? range);
+          contact = intersectHitbox(origin, dir, { ...hb, bounds }, best?.t ?? range);
         } finally {
           mesh.matrixWorld.copy(savedMatrix);
           if (savedBindInverse) mesh.bindMatrixInverse.copy(savedBindInverse);

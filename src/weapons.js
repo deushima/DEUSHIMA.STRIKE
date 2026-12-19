@@ -977,7 +977,8 @@ export class WeaponSystem {
     if (this.reloading || this.deployTimer > 0) {this._triggerHeld=false;return;}
     const w = this._currentWeapon();
     if (!w) return;
-    const wantsFire = w.auto ? input.isMouseDown?.(0) : input.wasMousePressed?.(0);
+    // Do not lose a tap that starts and ends between two rendered frames.
+    const wantsFire = input.wasMousePressed?.(0) || (w.auto && input.isMouseDown?.(0));
     if (!wantsFire) {this._triggerHeld=false;return;}
     if(!this._triggerHeld)this.nextShotAt=Math.max(this.time,this.nextShotAt||0);
     this._triggerHeld=true;
@@ -1102,6 +1103,13 @@ export class WeaponSystem {
 
     const spread=Math.atan((accuracy.spread||0)+(accuracy.inaccuracy||0))/DEG;
     const eye = player.getEyePosition(this._eye);
+    const view = this.game.camera?.position;
+    // Include the rendered bob in the ray, never extrapolate through cover.
+    if (view?.isVector3 && eye.distanceToSquared(view) < 0.0025) {
+      const offset = this._right.subVectors(view, eye);
+      const length = offset.length();
+      if (length > 1e-6 && !this.game.physics?.raycast?.(eye, offset.normalize(), length)) eye.copy(view);
+    }
     const rawAim=aimDirection(player.yaw||0,player.pitch||0);
     const baseDir = player.getAimDirection(this._dir);
     const directions=shotDirections(w.id,rawAim,punch,accuracy,{dispersion:!this.testOptions?.disableDispersion});
@@ -1115,7 +1123,7 @@ export class WeaponSystem {
     for (let i = 0; i < pellets; i++) {
       this._shotDir.copy(directions[i]);
       const hit = this.game.raycastShot
-        ? this.game.raycastShot(eye, this._shotDir, w.range, player.team)
+        ? this.game.raycastShot(eye, this._shotDir, w.range, player.team, player)
         : null;
       if(i===0) {
         this.shotLog.push({weapon:w.id,index:punch.index,time:shotTime,yaw:punch.yaw/DEG,pitch:punch.pitch/DEG,dir:this._shotDir.toArray(),point:hit?.point?.toArray()||null,part:hit?.part||null});
@@ -1129,7 +1137,7 @@ export class WeaponSystem {
           const deathmatch = !!this.game?.deathmatch || this.game?.matchConfig?.mode === 'deathmatch';
           if (enemy !== player && (deathmatch || enemy.team !== player.team)) {
             const dealt = this.game.damageBot
-              ? this.game.damageBot(enemy, rangedDamage(w.id, hit.t ?? eye.distanceTo(hit.point)), player, hit.part || 'chest', w.id)
+              ? this.game.damageBot(enemy, rangedDamage(w.id, hit.t ?? eye.distanceTo(hit.point)), player, hit.part || 'chest', w.id, hit.point, this._shotDir)
               : 0;
             if (dealt > 0) {
               hitEnemy = true;
@@ -1159,8 +1167,8 @@ export class WeaponSystem {
       } else {
         endPoint = this._end.copy(eye).addScaledVector(this._shotDir, w.range);
       }
-      // Trazadoras ocasionales, no un láser por disparo.
-      if (Math.random() < (pellets > 1 ? 0.28 : w.type === 'sniper' ? 0.65 : 0.32)) {
+      // A brief luminous streak terminates at the same collision as the shot.
+      if (i === 0 || (pellets > 1 && i % 3 === 0)) {
         this.game.effects?.tracer?.(muzzle, endPoint);
       }
     }
@@ -1170,7 +1178,7 @@ export class WeaponSystem {
     this.shotIndex++;
 
     this._play(w.sound, w.volume, { rate: 0.975 + Math.random() * 0.05 });
-    this.game.effects?.muzzleFlash?.(muzzle, baseDir, w.flashScale);
+    this.game.effects?.muzzleFlash?.(muzzle, baseDir, w.flashScale, !!this.viewmodel?.flashMesh);
     this.game.effects?.shellEject?.(
       this._right.copy(muzzle).addScaledVector(baseDir, -0.02),
       baseDir,
@@ -1250,17 +1258,15 @@ export class WeaponSystem {
           damage,
         },
       });
-      this._play('knife_hit', 1);
-      this.game.effects?.blood?.(hit.point, dir);
+      // The host sends the same authoritative feedback as for firearms.
       return;
     }
     const dealt = this.game.damageBot
-      ? this.game.damageBot(target, damage, player, hit.part || 'chest', 'knife')
+      ? this.game.damageBot(target, damage, player, hit.part || 'chest', 'knife', hit.point, this._shotDir)
       : 0;
     if (dealt > 0) {
       this._play('knife_hit', 1);
-      this.game.effects?.blood?.(hit.point, dir);
-      this.game.ui?.showHitmarker?.(hit.part === 'head');
+      this.game.ui?.showHitmarker?.(hit.part === 'head', dealt);
     }
   }
 
@@ -1291,6 +1297,7 @@ export class WeaponSystem {
   }
 
   _muzzleWorld(eye, dir, out) {
+    if(this.viewmodel?.root?.visible && this.viewmodel.muzzleAnchor) return this.viewmodel.getMuzzleWorldPosition(out);
     this._right.crossVectors(dir, UP);
     if (this._right.lengthSq() < 1e-6) this._right.set(1, 0, 0);
     this._right.normalize();
@@ -2058,6 +2065,8 @@ export class WeaponSystem {
       hasC4,
       hasKit: !!player?.hasDefuseKit,
       spread: this.currentSpread(),
+      magazine: w?.magazine || 0,
+      reload: this.reloading ? 1 - this.reloadTimer / Math.max(.001, this.reloadTotal) : null,
       scoped: this.isScoped(),
     };
   }

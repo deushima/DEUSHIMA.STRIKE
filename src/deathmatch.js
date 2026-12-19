@@ -105,6 +105,9 @@ export class Deathmatch {
     bot.alive = true;
     bot.state = 'live';
     bot.deathTime = 0;
+    bot.parts?.character?.resetMotion?.();
+    bot.recoilStates?.clear();
+    bot.hitReact = 0;
     bot.corpseTimer = 0;
     bot.target = null;
     bot.targetVisible = false;

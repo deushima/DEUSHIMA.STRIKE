@@ -471,8 +471,9 @@ export class Player {
       this.pos.y + this.eyeHeight + bob + crouchOffset + shakeY,
       this.pos.z,
     );
-    if (instant) cam.position.copy(_eye);
-    else cam.position.lerp(_eye, 1 - Math.exp(-28 * dt));
+    // Keep the eye on the simulation tick. Smoothing the absolute position
+    // dragged the crosshair behind a fast strafe or jump by several decimetres.
+    if (dt > 0 || instant) cam.position.copy(_eye);
     cam.rotation.order = 'YXZ';
     cam.rotation.set(this.pitch + this.recoilPitch, this.yaw + this.recoilYaw, this.viewRoll);
   }
@@ -499,8 +500,8 @@ export class Player {
     this.addShake(clamp(dmg / 65, 0.07, 0.43));
 
     if (source && source.pos) {
-      const ang = Math.atan2(source.pos.x - this.pos.x, source.pos.z - this.pos.z);
-      game.ui?.showDamage(ang * (180 / Math.PI));
+      const dx = source.pos.x - this.pos.x, dz = source.pos.z - this.pos.z;
+      game.ui?.showDamage?.((Math.atan2(dx, -dz) + this.yaw) * (180 / Math.PI));
     }
     game.audio.play(previousArmor > this.armor ? 'armor_hit' : 'hurt', { volume: clamp(dmg / 55, 0.32, 0.85) });
     game.ui?.flashDamage?.(clamp(dmg / 130, 0.04, 0.21));

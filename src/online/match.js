@@ -600,11 +600,13 @@ export class OnlineMatch {
       dir: vecPlain(dir),
       point: vecPlain(endpoint),
       world: hit?.type === 'world',
+      normal: vecPlain(hit?.normal),
+      surface: hit?.collider?.surface,
       weaponId,
     }, shooterId);
     if (shooterId !== this.localId) {
-      this.avatars.get(shooterId)?.playShoot?.();
-      this._remoteShotFx(origin, dir, weaponId, endpoint, hit?.type === 'world');
+      const avatar = this.avatars.get(shooterId);
+      this._remoteShotFx(origin, dir, weaponId, endpoint, hit?.type === 'world',avatar,seq,hit?.normal,hit?.collider?.surface);
     }
 
     if (!hit?.entity || hit.type === 'world') {
@@ -638,6 +640,7 @@ export class OnlineMatch {
       health: target.health,
       armor: target.armor,
       damage: result.damage,
+      dir: vecPlain(dir),
       part,
       headshot,
       point: hit?.point ? vecPlain(hit.point) : null,
@@ -645,8 +648,7 @@ export class OnlineMatch {
     this._sendTo(targetId, 'damage', hitPayload);
     this._sendTo(shooterId, 'hitConfirm', hitPayload);
     this._broadcast('playerHit', hitPayload, null);
-    const avatar = this.avatars.get(targetId);
-    avatar?.playHit?.();
+    this._handlePlayerHit(hitPayload);
     if (result.dead) this._hostKill(shooterId, targetId, weaponId, headshot);
   }
 
@@ -1689,8 +1691,9 @@ export class OnlineMatch {
       : null;
     if (!origin || !dir) return;
     dir.normalize();
-    this.avatars.get(String(payload.shooterId || ''))?.playShoot?.();
-    this._remoteShotFx(origin, dir, payload.weaponId, point, !!payload.world);
+    const avatar = this.avatars.get(String(payload.shooterId || ''));
+    const normal = isVec(payload.normal) ? vec3(payload.normal) : null;
+    this._remoteShotFx(origin,dir,payload.weaponId,point,!!payload.world,avatar,payload.seq,normal,payload.surface);
   }
 
   _handleDamage(payload) {
@@ -1724,6 +1727,7 @@ export class OnlineMatch {
   _handleHitConfirm(payload) {
     if (!payload || payload.miss) return;
     const damage = Math.max(0, num(payload.damage));
+    if (damage <= 0) return;
     this.game?.ui?.showHitmarker?.(!!payload.headshot, damage);
     // Escopeta: varios perdigones confirmados no deben superponer sonidos.
     const now = performance.now();
@@ -1738,8 +1742,17 @@ export class OnlineMatch {
 
   _handlePlayerHit(payload) {
     const targetId = String(payload?.targetId || '');
-    if (!targetId || targetId === this.localId) return;
-    this.avatars.get(targetId)?.playHit?.();
+    if (!targetId || !(payload.damage > 0)) return;
+    const dir = isVec(payload.dir) ? vec3(payload.dir).normalize() : null;
+    if (targetId === this.localId) {
+      const player = this.game?.player;
+      if (!player) return;
+      player._ballisticProxy?.impact?.(dir,payload.part,payload.damage,player.yaw);
+      if (dir) this.game.ui?.showDamage?.((Math.atan2(-dir.x,dir.z) + player.yaw)*180/Math.PI);
+      return;
+    }
+    this.avatars.get(targetId)?.playHit?.(dir,payload.part,payload.damage);
+    if (isVec(payload.point)) this.game?.effects?.blood?.(vec3(payload.point),dir,payload.part,payload.damage);
   }
 
   _handleKill(payload) {
@@ -2643,16 +2656,21 @@ export class OnlineMatch {
   /* Visual/network helpers                                             */
   /* ------------------------------------------------------------------ */
 
-  _remoteShotFx(origin, dir, weaponId, endPoint, worldPoint) {
+  _remoteShotFx(origin, dir, weaponId, endPoint, worldPoint, avatar, seq, normal, surface) {
     const w = weaponInfo(weaponId);
     try {
-      this.game?.audio?.play?.(w?.sound || 'gun_rifle', {
-        volume: (w?.volume || 1) * 0.85,
-        pan: this._panFor(origin),
-      });
-      this.game?.effects?.muzzleFlash?.(origin, dir, w?.flashScale || 1);
-      if (endPoint) this.game?.effects?.tracer?.(origin, endPoint);
-      if (worldPoint && endPoint) this.game?.effects?.bulletImpact?.(endPoint, this._tmpUp, 'concrete');
+      const muzzle = avatar?._kenney?.muzzle?.() || origin;
+      // One sound, one recoil and one flash per burst of pellets.
+      if (!seq || !avatar || avatar.lastFxSeq !== seq) {
+        if (avatar) avatar.lastFxSeq = seq;
+        avatar?.playShoot?.();
+        this.game?.audio?.play?.(w?.sound || 'gun_rifle', {
+          weaponId, volume:(w?.volume || 1)*.85, pan:this._panFor(origin),
+        });
+        if (weaponId !== 'knife') this.game?.effects?.muzzleFlash?.(muzzle,dir,w?.flashScale || 1);
+      }
+      if (endPoint && weaponId !== 'knife') this.game?.effects?.tracer?.(muzzle, endPoint);
+      if (worldPoint && endPoint) this.game?.effects?.bulletImpact?.(endPoint,normal || this._tmpUp,surface || 'concrete');
     } catch (err) {
       console.warn('[online] remote shot fx', err);
     }
