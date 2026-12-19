@@ -366,6 +366,10 @@ async function launchPage(name) {
   await cdp.waitFor(`window.__CS16__.state === 'menu'`, 60000);
   // Headless tabs cannot hold pointer lock reliably; the online logic doesn't require it.
   await cdp.eval(`window.__CS16__.input.requestPointerLock = () => {}; true`);
+  if (process.env.CS16_E2E_LIGHT === '1') {
+    // Keep two simultaneous SwiftShader clients responsive on shared machines.
+    await cdp.eval(`window.__CS16__.applySettings({renderQuality:'native',resolution:.55,muted:true});true`);
+  }
   log(`  ${name} ready`);
   return cdp;
 }
@@ -569,8 +573,16 @@ async function main() {
   await host.waitFor("window.__CS16__.online.phase === 'live'", 15000);
   await host.eval("(() => { const g=window.__CS16__; const prev={c:g.player.crouching,o:g.player.onGround,s:g.player.speed,w:g.weapons.currentId}; g.online._stateAccum=-999; g.player.crouching=true; g.player.onGround=false; g.player.speed=4.2; g.weapons.currentId='deagle'; g.online._sendState(); g.player.crouching=prev.c; g.player.onGround=prev.o; g.player.speed=prev.s; g.weapons.currentId=prev.w; return true; })()");
   await guest.waitFor("(() => { const o=window.__CS16__.online; const a=o?.avatars?.get?.(o.startPayload.hostId); return !!a && a.crouchAmount > 0.45 && a.weaponId === 'deagle' && a.onGround === false; })()", 10000);
-  await guest.waitFor("(() => { const o=window.__CS16__.online; const c=o?.avatars?.get?.(o.startPayload.hostId)?._kenney; return !!c && c.state === 'duck' && c.gunMeshes?.Pistol?.visible === true; })()", 10000);
-  const replicatedPose = await guest.eval("(() => { const o=window.__CS16__.online; const a=o.avatars.get(o.startPayload.hostId); const c=a._kenney; return { crouch:a.crouchAmount, weaponId:a.weaponId, onGround:a.onGround, anim:c?.state || null, pistolVisible:!!c?.gunMeshes?.Pistol?.visible }; })()");
+  // The procedural Pistol is hidden when the authored Deagle finishes loading.
+  const inspectRemote = `(() => {
+    const o=window.__CS16__.online, a=o.avatars.get(o.startPayload.hostId), c=a._kenney;
+    const pistol=c?.root.getObjectByName('world-weapon:deagle');
+    let pistolVisible=false;
+    c?.root.traverseVisible(node=>{ if(node===pistol)pistolVisible=true; });
+    return { crouch:a.crouchAmount, weaponId:a.weaponId, onGround:a.onGround, anim:c?.state || null, pistolVisible };
+  })()`;
+  await guest.waitFor(`${inspectRemote}.pistolVisible && ${inspectRemote}.anim==='duck'`, 15000);
+  const replicatedPose = await guest.eval(inspectRemote);
   if (!(replicatedPose.crouch > 0.45) || replicatedPose.weaponId !== 'deagle' || replicatedPose.onGround !== false ||
       replicatedPose.anim !== 'duck' || replicatedPose.pistolVisible !== true) {
     throw new Error('Remote pose/equipment replication failed: ' + JSON.stringify(replicatedPose));
@@ -684,26 +696,61 @@ async function main() {
   })()`);
   log('Host match:', JSON.stringify(matchInfo, null, 2));
 
-  // Wait for live and force a headshot from the host to the guest through the real protocol.
+  // The host only accepts a real raycast. Position the shooter on clear
+  // ground near the remote, then fire the equipped gun through WeaponSystem.
   await host.waitFor(`window.__CS16__.online.phase === 'live'`, 15000);
-  const beforeGuest = await guest.eval(`({health:window.__CS16__.player.health, alive:window.__CS16__.player.alive})`);
-  await host.eval(`(() => {
-    const g = window.__CS16__;
-    const remote = g.online.getRemoteEntities().find((entity) => entity.team !== g.player.team);
-    if (!remote) throw new Error('enemy remote missing');
-    const p = g.player.pos;
-    g.online.notifyLocalShot({
-      origin: {x:p.x, y:p.y + 1.62, z:p.z},
-      dir: {x:0, y:-0.02, z:1},
-      weaponId: 'm4a1',
-      hit: { entity: remote, part: 'head', point: {x:remote.pos.x, y:remote.pos.y+1.7, z:remote.pos.z} }
-    });
-    return true;
+  const byId=new Map();
+  for (const client of guests) byId.set(await client.eval('window.__CS16__.online.localId'),client);
+  const victimId = await host.eval(`(() => {
+    const g=window.__CS16__, p=g.player;
+    const enemy=g.online.getRemoteEntities().find(e=>e.team!==p.team);
+    if(!enemy) throw Error('missing target');
+    const target=enemy.pos.clone();target.y+=1.24;
+    for(let i=0;i<32;i++) {
+      const dir=target.clone().set(Math.cos(i*Math.PI/16),0,Math.sin(i*Math.PI/16));
+      const down=dir.clone().set(0,-1,0);
+      const floor=g.physics.raycast(target.clone().addScaledVector(dir,3),down,2);
+      if(!floor || floor.normal.y<.6)continue;
+      const pos=floor.point.clone();pos.y+=.03;
+      if(!g.physics.isPositionFree(pos,p.radius,p.height))continue;
+      const eye=pos.clone();eye.y+=p.eyeHeight;
+      if(g.raycastShot(eye,target.clone().sub(eye).normalize(),5,p.team,p)?.entity!==enemy)continue;
+      p.pos.copy(pos);p.vel.set(0,0,0);
+      p.yaw=Math.atan2(dir.x,dir.z);p.pitch=Math.atan2(target.y-eye.y,3);
+      g.weapons.selectSlot(1);
+      g.online._sendState();
+      return enemy.onlinePlayerId;
+    }
+    throw Error('no clear shot lane');
   })()`);
-  await new Promise((r) => setTimeout(r, 1400));
-  const afterGuest = await guest.eval(`({health:window.__CS16__.player.health, alive:window.__CS16__.player.alive})`);
+  await host.waitFor(`window.__CS16__.weapons.currentId==='m4a1' && window.__CS16__.weapons.deployTimer<=0`, 10000);
+  const victimClient=byId.get(victimId);
+  const beforeGuest=await victimClient.eval(`({health:window.__CS16__.player.health, alive:window.__CS16__.player.alive})`);
+  const confirmedDamage=await host.eval(`(async()=>{
+    const g=window.__CS16__, w=g.weapons, p=g.player;
+    const target=g.online.players.get(${JSON.stringify(victimId)});
+    const hits=[];
+    for(let shot=0;shot<8 && target.alive && g.online.phase==='live';shot++){
+      const enemy=g.online.getRemoteEntities().find(e=>e.onlinePlayerId===target.id);
+      if(!enemy)break;
+      const point=enemy.pos.clone();point.y+=1.24;
+      const d=point.sub(p.getEyePosition()).normalize();
+      p.yaw=Math.atan2(-d.x,-d.z);p.pitch=Math.asin(d.y);
+      const before=target.health;
+      w._fire();
+      hits.push([w.shotLog.at(-1)?.part, before-target.health]);
+      if(target.alive)await new Promise(resolve=>{
+        function ready(){ if(w.cooldown>0)requestAnimationFrame(ready);else resolve(); }
+        requestAnimationFrame(ready);
+      });
+    }
+    if(target.alive || !hits.some(row=>row[1]>0))throw Error('no confirmed kill: '+JSON.stringify(hits));
+    return hits;
+  })()`);
+  await victimClient.waitFor(`!window.__CS16__.player.alive && window.__CS16__.player.health<=0`, 4000);
+  const afterGuest = await victimClient.eval(`({health:window.__CS16__.player.health, alive:window.__CS16__.player.alive})`);
   const hostScore = await host.eval(`({scores:window.__CS16__.online.scores, phase:window.__CS16__.online.phase})`);
-  log('Damage test:', { beforeGuest, afterGuest, hostScore });
+  log('Damage test:', { beforeGuest, confirmedDamage, afterGuest, hostScore });
 
   if (E2E_PLAYER_COUNT === 4) {
     // One kill must not end a 2v2 round. Eliminate the remaining T to exercise
@@ -721,7 +768,8 @@ async function main() {
   }
 
   await new Promise((r) => setTimeout(r, 5200));
-  const respawnedGuest = await guest.eval(`({health:window.__CS16__.player.health, alive:window.__CS16__.player.alive, pos:{x:window.__CS16__.player.pos.x,z:window.__CS16__.player.pos.z}})`);
+  await victimClient.waitFor('window.__CS16__.player.alive && window.__CS16__.player.health===100',15000);
+  const respawnedGuest = await victimClient.eval(`({health:window.__CS16__.player.health, alive:window.__CS16__.player.alive, pos:{x:window.__CS16__.player.pos.x,z:window.__CS16__.player.pos.z}})`);
   log('Guest respawn:', respawnedGuest);
 
   // Put CT on match point, then finish through the real team-round path.
